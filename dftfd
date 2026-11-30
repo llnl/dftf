@@ -561,7 +561,7 @@ def process_cray_telemetry(client_ip, event, producer, serializer):
         except KeyboardInterrupt:
             pass
         except Exception as inst:
-            logger.error("produce() failed on kafka topic \"{topic}\", discarding record: {inst}")
+            logger.error(f"produce() failed on kafka topic \"{topic}\", discarding record: {inst}")
 # The first key is client_ip, the second key is the sensor_name.
 # The values are a SensorCache dataclass.
 process_cray_telemetry.sensor_cache = defaultdict(lambda: defaultdict())
@@ -603,7 +603,7 @@ def process_generic_redfish_event(client_ip, event, producer, serializer):
         except KeyboardInterrupt:
             pass
         except Exception as inst:
-            logger.error("produce() failed on kafka topic \"{topic}\", discarding record: {inst}")
+            logger.error(f"produce() failed on kafka topic \"{topic}\", discarding record: {inst}")
 
 def process_slingshot_health(client_ip, event, producer, serializer):
     message = {}
@@ -663,7 +663,7 @@ def process_slingshot_health(client_ip, event, producer, serializer):
     except KeyboardInterrupt:
         pass
     except Exception as inst:
-        logger.error("produce() failed on kafka topic \"{topic}\", discarding record: {inst}")
+        logger.error(f"produce() failed on kafka topic \"{topic}\", discarding record: {inst}")
 
 def worker_process(worker_queue, kafka_conf, schema_registry_conf):
     producer = None
@@ -809,7 +809,7 @@ def process_config_yaml(from_yaml):
     for period in from_yaml['sample_periods']:
         for key in period.keys():
             if key != 'fields' and key != 'period':
-                logger.warning('Invalid key in configuration file: {key}')
+                logger.warning(f'Invalid key in configuration file: {key}')
                 sys.exit(1)
         if 'fields' not in period:
             logger.error('Each mapping in the "sample_periods" list must have a "fields" key')
@@ -828,7 +828,7 @@ def process_config_yaml(from_yaml):
             for field in period['fields']:
                 for key in field.keys():
                     if key != 'name' and key != 'pattern':
-                        logger.warning('Invalid key in configuration file: {key}')
+                        logger.warning(f'Invalid key in configuration file: {key}')
                         sys.exit(1)
                 if 'name' not in field:
                     logger.error('Each mapping in the "fields" list must have a "name" key')
