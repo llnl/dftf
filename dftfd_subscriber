@@ -234,7 +234,8 @@ def compare_subscriptions(requested_subs, existing_subs):
         if not found:
             add.append(requested)
     for sub in existing_subs:
-        if (config.context_prefix and sub['Context'][:len(config.context_prefix)] == config.context_prefix) \
+        context = sub.get('Context') or ''
+        if (config.context_prefix and context.startswith(config.context_prefix)) \
            or config.purge_unrecognized:
             remove.append(sub)
         else:
@@ -255,6 +256,14 @@ def create_subscription(session, sub):
 # If subs is None or an emptry list, we will only potentially
 # remove subscriptions.
 def update_one_server(server, subs=None):
+    # Never let an exception escape into the multiprocessing pool, as that
+    # would abort the update cycle for every server and crash the daemon.
+    try:
+        _update_one_server(server, subs)
+    except Exception as inst:
+        logger.warning(f'Unexpected exception updating redfish server "{server}": {inst!r}')
+
+def _update_one_server(server, subs=None):
     if subs is None:
         subs = []
     try:
@@ -289,15 +298,15 @@ def update_one_server(server, subs=None):
         return
 
     for sub in keep:
-        logger.debug(f'Server {server}, keeping sub Context={sub["Context"]}, Destination={sub["Destination"]}')
+        logger.debug(f'Server {server}, keeping sub Context={sub.get("Context")}, Destination={sub.get("Destination")}')
     for sub in remove:
-        logger.debug(f'Server {server}, removing sub Context={sub["Context"]}, Destination={sub["Destination"]}')
+        logger.debug(f'Server {server}, removing sub Context={sub.get("Context")}, Destination={sub.get("Destination")}')
         try:
             remove_subscription(session, sub)
         except:
             logger.warning(f'Unable to remove subscription {sub} from redfish server "{server}"')
     for sub in add:
-        logger.debug(f'Server {server}, adding sub Context={sub["Context"]}, Destination={sub["Destination"]}')
+        logger.debug(f'Server {server}, adding sub Context={sub.get("Context")}, Destination={sub.get("Destination")}')
         try:
             create_subscription(session, sub)
         except:
@@ -309,6 +318,9 @@ def update_one_server(server, subs=None):
         logger.debug(f'Session logout failed from redfish server "{server}"')
 
 def update_all_servers(subs_map):
+    if not subs_map:
+        logger.warning('No servers configured, skipping subscription update cycle')
+        return
     logger.info('Subscription update cycle beginning')
     num_pool_processes = min(config.max_workers, len(subs_map))
     with multiprocessing.Pool(num_pool_processes) as pool:
@@ -316,13 +328,16 @@ def update_all_servers(subs_map):
     logger.info('Subscription update cycle finished')
 
 def purge_all_servers(subs_map):
+    if not subs_map:
+        logger.warning('No servers configured, skipping subscription purge cycle')
+        return
     logger.warning('Subscription purge cycle beginning')
     num_pool_processes = min(config.max_workers, len(subs_map))
     with multiprocessing.Pool(num_pool_processes) as pool:
         result = pool.map(update_one_server, subs_map.keys())
     logger.warning('Subscription purge cycle finished')
 
-def read_config_file():
+def read_config_file(exit_on_error=True):
     subs_map = None
     try:
         with open(config.config_file, 'r') as cf:
@@ -330,7 +345,8 @@ def read_config_file():
             subs_map = process_config_yaml(from_yaml)
     except Exception as inst:
         logger.error(f'Unable to read config file {config.config_file}, {inst}')
-        sys.exit(1)
+        if exit_on_error:
+            sys.exit(1)
     return subs_map
 
 def initialize_configuration():
@@ -371,7 +387,11 @@ def main():
                or sig == signal.SIGUSR1:
                 last_update = time.time()
                 logger.info(f'Got signal {sig}')
-                subs_map = read_config_file()
+                new_subs_map = read_config_file(exit_on_error=False)
+                if new_subs_map is None:
+                    logger.error('Keeping previous configuration')
+                else:
+                    subs_map = new_subs_map
                 update_all_servers(subs_map)
             elif sig == signal.SIGUSR2:
                 logger.info(f'Got signal {sig}')
