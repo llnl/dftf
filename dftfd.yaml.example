@@ -5,6 +5,10 @@ log_level: warning
 # Seconds a client connection may sit idle (e.g. stalled mid-request)
 # before it is dropped. Default 30.
 http_timeout: 30
+# Largest accepted POST body, in MiB. Larger requests are rejected with
+# HTTP 413 before the body is read. CrayTelemetry POSTs from compute node
+# BMCs have been observed at ~1.5 MB. Default 64.
+http_max_body_mb: 64
 
 kafka:
   bootstrap.servers: hostname:9092

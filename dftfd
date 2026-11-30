@@ -79,6 +79,7 @@ class Config:
     worker_count: int = 16
     log_level: str = 'warning'
     http_timeout: float = 30.0
+    http_max_body_mb: float = 64.0
     kafka: Optional[dict] = None
     schema_registry: Optional[dict] = None
     sample_periods: list[SamplePeriod] = dataclasses.field(default_factory=list)
@@ -345,6 +346,15 @@ class Handle_HTTP_Connection(BaseHTTPRequestHandler):
         # through our logger rather than straight to stderr.
         logger.warning(f'HTTP client {self.client_address[0]}: {format % args}')
 
+    def send_error_and_close(self, code):
+        self.close_connection = True
+        try:
+            self.send_response_only(code)
+            self.send_header('Connection', 'close')
+            self.end_headers()
+        except Exception:
+            pass
+
     def do_GET(self):
         logger.warning(f'Invalid GET request, Path: {str(self.path)}, Headers:{str(self.headers)}')
         try:
@@ -360,13 +370,19 @@ class Handle_HTTP_Connection(BaseHTTPRequestHandler):
                 raise ValueError('negative length')
         except (TypeError, ValueError):
             logger.warning(f'Missing or invalid Content-Length in POST from {client_ip}')
-            try:
-                self.send_response_only(411)
-                self.end_headers()
-            except:
-                pass
+            self.send_error_and_close(411)
+            return
+        max_bytes = int(config.http_max_body_mb * 1024 * 1024)
+        if content_length > max_bytes:
+            # Reject before reading, so a bogus or hostile Content-Length
+            # cannot make us buffer an arbitrarily large body in memory.
+            logger.warning(f'Rejecting POST from {client_ip}: Content-Length {content_length} exceeds http_max_body_mb ({config.http_max_body_mb})')
+            self.send_error_and_close(413)
             return
         post_data = self.rfile.read(content_length)
+        if len(post_data) != content_length:
+            logger.warning(f'Truncated POST from {client_ip}: got {len(post_data)} of {content_length} bytes')
+            return
 
         idx = self.worker_mapping[client_ip]
         logger.debug(f'Assigning Worker-{idx} content POSTed to path {self.path} from {client_ip}, content length = {content_length}')
@@ -796,6 +812,7 @@ def process_config_yaml(from_yaml):
         'worker_count',
         'log_level',
         'http_timeout',
+        'http_max_body_mb',
         'kafka',
         'schema_registry',
         'sample_periods'
@@ -827,6 +844,14 @@ def process_config_yaml(from_yaml):
                 raise ValueError('must be positive')
         except (TypeError, ValueError) as inst:
             logger.error(f'Invalid http_timeout "{from_yaml["http_timeout"]}": {inst}')
+            sys.exit(1)
+    if 'http_max_body_mb' in from_yaml:
+        try:
+            config.http_max_body_mb = float(from_yaml['http_max_body_mb'])
+            if config.http_max_body_mb <= 0:
+                raise ValueError('must be positive')
+        except (TypeError, ValueError) as inst:
+            logger.error(f'Invalid http_max_body_mb "{from_yaml["http_max_body_mb"]}": {inst}')
             sys.exit(1)
     try:
         config.kafka = from_yaml['kafka']
