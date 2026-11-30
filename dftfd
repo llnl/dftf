@@ -834,11 +834,11 @@ def initialize_configuration():
     if 'config' in args:
         config.config_file = args.config
     try:
-        with open(args.config, 'r') as cf:
+        with open(config.config_file, 'r') as cf:
             from_yaml = yaml.safe_load(cf)
             process_config_yaml(from_yaml)
     except Exception as inst:
-        logger.error(f'Unable to read config file {args.config}: {inst}')
+        logger.error(f'Unable to read config file {config.config_file}: {inst}')
         sys.exit(1)
     if 'verbosity' in args:
         config.log_level = args.verbosity
