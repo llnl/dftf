@@ -29,6 +29,20 @@ from confluent_kafka.schema_registry import SchemaRegistryClient
 from confluent_kafka.schema_registry.avro import AvroSerializer
 from confluent_kafka.schema_registry import record_subject_name_strategy
 import yaml
+try:
+    # orjson is optional, but is roughly twice as fast as the json module
+    # at decoding the large CrayTelemetry payloads.
+    import orjson
+    def json_loads(data):
+        try:
+            return orjson.loads(data)
+        except orjson.JSONDecodeError:
+            # orjson is stricter than the json module (e.g. it rejects
+            # NaN and Infinity), so retry with json before giving up.
+            return json.loads(data.decode('utf-8'))
+except ImportError:
+    def json_loads(data):
+        return json.loads(data.decode('utf-8'))
 
 CLOCK_SKEW_LIMIT_SEC=3600
 
@@ -719,17 +733,12 @@ def worker_process(worker_queue, kafka_conf, schema_registry_conf):
             logger.error(f'Unable to unpack "work" tuple')
             continue
         try:
-            data_decoded = data.decode('utf-8')
-        except:
-            logger.error(f'Unable to decode("utf-8") the data from {client_ip}')
-            continue
-        try:
-            json_data = json.loads(data_decoded)
-        except:
-            logger.error(f'Failed JSON decode of data from {client_ip}, data starts with: "{data_decoded[:40]}"')
+            json_data = json_loads(data)
+        except Exception:
+            logger.error(f'Failed JSON (utf-8) decode of data from {client_ip}, data starts with: {data[:40]!r}')
             continue
         if 'Events' not in json_data:
-            logger.warning(f'No "Events" in the message from {client_ip}, data starts with: "{data_decoded[:40]}"')
+            logger.warning(f'No "Events" in the message from {client_ip}, data starts with: {data[:40]!r}')
             continue
         if path != '/redfish' and path != '/slingshot':
             logger.warning(f'Unrecognized path "{path}" for message from {client_ip}')
