@@ -9,6 +9,12 @@ http_timeout: 30
 # HTTP 413 before the body is read. CrayTelemetry POSTs from compute node
 # BMCs have been observed at ~1.5 MB. Default 64.
 http_max_body_mb: 64
+# Optional list of addresses or networks (CIDR) allowed to POST events.
+# Requests from anywhere else get HTTP 403. If omitted, all clients are
+# accepted.
+#allowed_clients:
+#  - 10.0.0.0/8
+#  - 192.168.7.254
 
 kafka:
   bootstrap.servers: hostname:9092

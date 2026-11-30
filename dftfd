@@ -13,6 +13,7 @@ import datetime
 import dateutil
 import dateutil.parser
 import functools
+import ipaddress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
@@ -80,6 +81,8 @@ class Config:
     log_level: str = 'warning'
     http_timeout: float = 30.0
     http_max_body_mb: float = 64.0
+    # None means accept connections from any address
+    allowed_clients: Optional[list] = None
     kafka: Optional[dict] = None
     schema_registry: Optional[dict] = None
     sample_periods: list[SamplePeriod] = dataclasses.field(default_factory=list)
@@ -325,6 +328,18 @@ def getent_hosts(hostname_or_ip):
 
     return hosts
 
+def client_allowed(client_ip):
+    if config.allowed_clients is None:
+        return True
+    try:
+        addr = ipaddress.ip_address(client_ip)
+    except ValueError:
+        return False
+    # IPv4 clients of a dual-stack socket appear as ::ffff:a.b.c.d
+    if getattr(addr, 'ipv4_mapped', None):
+        addr = addr.ipv4_mapped
+    return any(addr in network for network in config.allowed_clients)
+
 class Handle_HTTP_Connection(BaseHTTPRequestHandler):
     def __init__(self, parent_queue, workers, worker_queues, worker_mapping,
                  *args, **kwargs):
@@ -364,6 +379,14 @@ class Handle_HTTP_Connection(BaseHTTPRequestHandler):
 
     def do_POST(self):
         client_ip = self.client_address[0]
+        if not client_allowed(client_ip):
+            if client_ip not in Handle_HTTP_Connection.rejected_clients:
+                Handle_HTTP_Connection.rejected_clients.add(client_ip)
+                logger.warning(f'Rejecting POST from {client_ip}: not in allowed_clients (further rejections from this address are logged at debug level)')
+            else:
+                logger.debug(f'Rejecting POST from {client_ip}: not in allowed_clients')
+            self.send_error_and_close(403)
+            return
         try:
             content_length = int(self.headers['Content-Length'])
             if content_length < 0:
@@ -399,6 +422,8 @@ class Handle_HTTP_Connection(BaseHTTPRequestHandler):
             self.worker_queues[idx].put((self.path, self.headers, client_ip, post_data))
         else:
             self.parent_queue.put(idx)
+# Addresses already warned about, to avoid flooding the log
+Handle_HTTP_Connection.rejected_clients = set()
 
 def next_worker_index(worker_count):
     idx = 0
@@ -813,6 +838,7 @@ def process_config_yaml(from_yaml):
         'log_level',
         'http_timeout',
         'http_max_body_mb',
+        'allowed_clients',
         'kafka',
         'schema_registry',
         'sample_periods'
@@ -853,6 +879,17 @@ def process_config_yaml(from_yaml):
         except (TypeError, ValueError) as inst:
             logger.error(f'Invalid http_max_body_mb "{from_yaml["http_max_body_mb"]}": {inst}')
             sys.exit(1)
+    if from_yaml.get('allowed_clients') is not None:
+        entries = from_yaml['allowed_clients']
+        if not isinstance(entries, list):
+            entries = [entries]
+        config.allowed_clients = []
+        for entry in entries:
+            try:
+                config.allowed_clients.append(ipaddress.ip_network(str(entry), strict=False))
+            except ValueError as inst:
+                logger.error(f'Invalid allowed_clients entry "{entry}": {inst}')
+                sys.exit(1)
     try:
         config.kafka = from_yaml['kafka']
     except:
