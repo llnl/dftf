@@ -9,6 +9,7 @@ import argparse
 from collections import defaultdict
 import dataclasses
 from dataclasses import dataclass, InitVar
+import datetime
 import dateutil
 import dateutil.parser
 import functools
@@ -437,22 +438,56 @@ def get_sensors_cray_telemetry(event):
 
         yield (sensor_name, sensor)
 
+# Matches the ISO 8601 timestamps sent by Redfish servers, for example
+# "2024-02-07T00:55:34.860318675Z" or "2024-03-07T23:51:49+00:00".
+ISO8601_RE = re.compile(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)?')
+TIMESTAMP_CACHE_MAX = 100000
+
+def parse_datetime(timestamp_string):
+    """Parse a timestamp string into a datetime.
+
+    dateutil.parser.parse() is very slow, and it was the dominant cost
+    of processing CrayTelemetry messages. Handle the common Redfish ISO 8601
+    format with datetime.fromisoformat() (which on python 3.9 does not
+    accept "Z" or more than 6 fractional digits), and fall back to dateutil
+    for anything else. Like dateutil, fractional seconds are truncated to
+    microseconds, and timestamps without a timezone are treated as local time.
+    """
+    m = ISO8601_RE.fullmatch(timestamp_string)
+    if m is None:
+        return dateutil.parser.parse(timestamp_string)
+    base, fraction, tz = m.groups()
+    if fraction:
+        base += '.' + fraction[:6].ljust(6, '0')
+    if tz == 'Z':
+        base += '+00:00'
+    elif tz:
+        base += tz
+    return datetime.datetime.fromisoformat(base)
+
 # returns integers milliseconds-since-epoch
 def parse_timestamp_simple(timestamp_string):
-        ts_datetime = dateutil.parser.parse(timestamp_string)
-        ts = round(ts_datetime.timestamp() * 1000)
-        return ts
+    # Many sensors in a single message share the same timestamp string,
+    # so cache the results.
+    cache = parse_timestamp_simple.cache
+    ts = cache.get(timestamp_string)
+    if ts is None:
+        ts = round(parse_datetime(timestamp_string).timestamp() * 1000)
+        if len(cache) >= TIMESTAMP_CACHE_MAX:
+            cache.clear()
+        cache[timestamp_string] = ts
+    return ts
+parse_timestamp_simple.cache = {}
 
 # returns integers milliseconds-since-epoch
 WARNING_LIMIT_MS = 24*60*60*1000
 def parse_timestamp(timestamp_string, location):
     now = round(time.time() * 1000)
     try:
-        ts_datetime = dateutil.parser.parse(timestamp_string)
-    except:
+        ts = parse_timestamp_simple(timestamp_string)
+    except Exception:
         logger.warning(f"Unable to parse EventTimestamp {timestamp_string} from {location}")
         return now
-    ts = round(ts_datetime.timestamp() * 1000)
     skew = abs(now - ts)
     if skew > (CLOCK_SKEW_LIMIT_SEC*1000):
         if location not in parse_timestamp.last_warning \
