@@ -18,13 +18,16 @@ a large amount of metric data formated in a nonstandard (OEM decided)
 Cray format. Typically the event message consolidates metric samples
 taken at one second intervals.
 
-Topic names for Kafka have a common configurable prefix. The rest of
-the topic name for the CrayTelemetry data is "craytelemetry", and the
-rest of the topic name for normal Alerts is "crayevents".
+Records are serialized with Avro (schemas are registered with the
+configured schema registry) and published to the following Kafka topics:
+
+- redfish-craytelemetry: CrayTelemetry sensor samples
+- redfish-crayevents: Normal (non-CrayTelemetry) Redfish events
+- crayfabrichealth: Slingshot CrayFabricHealth messages
 
 DFTF is made up of two main daemons: dftfd and dftfd_subscriber.
 
-dftfd sets up an http server, processes incoming redfish (and slinghost FA/FMN)
+dftfd sets up an http server, processes incoming redfish (and slingshot FA/FMN)
 alert messages, and publishes metrics to kafka topics.
 
 dftfd_subscriber connects to Redfish servers at regular intervals, creating
