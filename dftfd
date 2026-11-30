@@ -610,12 +610,13 @@ def process_slingshot_health(client_ip, event, producer, serializer):
     try:
         message['timestamp'] = parse_timestamp(event['EventTimestamp'], client_ip)
     except:
-        logger.warning(f'Message from {client_ip} is EventTimeStamp')
+        logger.warning(f'Message from {client_ip} is missing EventTimestamp')
         return
     try:
         message['MessageId'] = event['MessageId']
     except:
         logger.warning(f'Message from {client_ip} is missing MessageId')
+        message['MessageId'] = ''
     try:
         sensor = event['Oem']['Sensors'][0]
     except:
