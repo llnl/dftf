@@ -151,7 +151,7 @@ def process_config_yaml(from_yaml):
                 sub = dict(subscription['properties'])
             except:
                 sub = dict()
-            sub['Destination'] = destination+':'+str(from_yaml['destinations_port'])+'/redfish'
+            sub['Destination'] = destination+':'+str(destinations_port)+'/redfish'
             if 'Context' not in sub:
                 try:
                     sub['Context'] = config.context_prefix + subscription['context']
