@@ -61,14 +61,10 @@ signal.signal(signal.SIGUSR1, interrupt_handler)
 signal.signal(signal.SIGUSR2, interrupt_handler)
 
 def getent_hosts(hostname_or_ip):
-    hosts = None
-    try:
-        hosts = subprocess.run(['getent', 'hosts', hostname_or_ip], stdout=subprocess.PIPE)
-        hosts = hosts.stdout.decode("utf-8").split()
-    except:
-        # FIXME, fake_ip_ line only for testing
-        #raise
-        return ['FIXME_'+hostname_or_ip]
+    result = subprocess.run(['getent', 'hosts', hostname_or_ip], stdout=subprocess.PIPE)
+    hosts = result.stdout.decode("utf-8").split()
+    if result.returncode != 0 or not hosts:
+        raise Exception(f'Unable to resolve "{hostname_or_ip}" using "getent hosts"')
     return hosts
 
 def process_config_yaml(from_yaml):
