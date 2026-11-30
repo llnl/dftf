@@ -78,6 +78,7 @@ class Config:
     listen_address: str = ''
     worker_count: int = 16
     log_level: str = 'warning'
+    http_timeout: float = 30.0
     kafka: Optional[dict] = None
     schema_registry: Optional[dict] = None
     sample_periods: list[SamplePeriod] = dataclasses.field(default_factory=list)
@@ -330,11 +331,19 @@ class Handle_HTTP_Connection(BaseHTTPRequestHandler):
         self.workers = workers
         self.worker_queues = worker_queues
         self.worker_mapping = worker_mapping
+        # Socket timeout, applied by StreamRequestHandler.setup(). Without it,
+        # a client that connects and then stalls ties up a thread forever.
+        self.timeout = config.http_timeout
         super().__init__(*args, **kwargs)
 
     def log_request(self, code='-', size='-'):
         # silence internal library messages for each request
         return
+
+    def log_message(self, format, *args):
+        # Route the library's error messages (e.g. "Request timed out")
+        # through our logger rather than straight to stderr.
+        logger.warning(f'HTTP client {self.client_address[0]}: {format % args}')
 
     def do_GET(self):
         logger.warning(f'Invalid GET request, Path: {str(self.path)}, Headers:{str(self.headers)}')
@@ -786,6 +795,7 @@ def process_config_yaml(from_yaml):
         'listen_address',
         'worker_count',
         'log_level',
+        'http_timeout',
         'kafka',
         'schema_registry',
         'sample_periods'
@@ -810,6 +820,14 @@ def process_config_yaml(from_yaml):
         config.worker_count = from_yaml['worker_count']
     except:
         pass
+    if 'http_timeout' in from_yaml:
+        try:
+            config.http_timeout = float(from_yaml['http_timeout'])
+            if config.http_timeout <= 0:
+                raise ValueError('must be positive')
+        except (TypeError, ValueError) as inst:
+            logger.error(f'Invalid http_timeout "{from_yaml["http_timeout"]}": {inst}')
+            sys.exit(1)
     try:
         config.kafka = from_yaml['kafka']
     except:

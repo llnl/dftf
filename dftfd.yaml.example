@@ -2,6 +2,9 @@ listen_port: 8095
 listen_address: hostname
 worker_count: 3
 log_level: warning
+# Seconds a client connection may sit idle (e.g. stalled mid-request)
+# before it is dropped. Default 30.
+http_timeout: 30
 
 kafka:
   bootstrap.servers: hostname:9092
