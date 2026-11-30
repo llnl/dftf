@@ -357,7 +357,18 @@ class Handle_HTTP_Connection(BaseHTTPRequestHandler):
 
     def do_POST(self):
         client_ip = self.client_address[0]
-        content_length = int(self.headers['Content-Length'])
+        try:
+            content_length = int(self.headers['Content-Length'])
+            if content_length < 0:
+                raise ValueError('negative length')
+        except (TypeError, ValueError):
+            logger.warning(f'Missing or invalid Content-Length in POST from {client_ip}')
+            try:
+                self.send_response_only(411)
+                self.end_headers()
+            except:
+                pass
+            return
         post_data = self.rfile.read(content_length)
 
         idx = self.worker_mapping[client_ip]
@@ -718,23 +729,36 @@ def worker_process(worker_queue, kafka_conf, schema_registry_conf):
             logger.warning(f'Unrecognized path "{path}" for message from {client_ip}')
             continue
 
+        events = json_data['Events']
+        if not isinstance(events, list):
+            logger.warning(f'"Events" in the message from {client_ip} is not a list')
+            continue
+
         # process the the message
-        if path == '/redfish':
-            for event in json_data['Events']:
-                if event['MessageId'].startswith('CrayTelemetry'):
-                    process_cray_telemetry(client_ip, event,
-                                           producer, metrics_serializer)
-                else:
-                    process_generic_redfish_event(client_ip, event,
-                                                  producer, events_serializer)
-        elif path == '/slingshot':
-            for event in json_data['Events']:
-                if event['MessageId'].startswith('CrayFabricHealth'):
-                    process_slingshot_health(client_ip, event,
-                                             producer,
-                                             slingshot_health_serializer)
-                else:
-                    logger.debug(f'Unhandled slingshot message id {event["MessageId"]} from {client_ip}')
+        for event in events:
+            try:
+                if not isinstance(event, dict):
+                    logger.warning(f'Ignoring non-object event from {client_ip}')
+                    continue
+                message_id = event.get('MessageId', '')
+                if not isinstance(message_id, str):
+                    message_id = str(message_id)
+                if path == '/redfish':
+                    if message_id.startswith('CrayTelemetry'):
+                        process_cray_telemetry(client_ip, event,
+                                               producer, metrics_serializer)
+                    else:
+                        process_generic_redfish_event(client_ip, event,
+                                                      producer, events_serializer)
+                elif path == '/slingshot':
+                    if message_id.startswith('CrayFabricHealth'):
+                        process_slingshot_health(client_ip, event,
+                                                 producer,
+                                                 slingshot_health_serializer)
+                    else:
+                        logger.debug(f'Unhandled slingshot message id {message_id} from {client_ip}')
+            except Exception as inst:
+                logger.error(f'Unexpected exception processing event from {client_ip} on path {path}: {inst!r}')
 
         if config.kafka:
             producer.poll(0.0)
