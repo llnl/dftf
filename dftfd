@@ -839,7 +839,7 @@ def initialize_configuration():
         config.log_level = args.verbosity
 
     # Lookup listen_address was supplied, and it was not an ip address, look up the IP address
-    if config.listen_address and not re.fullmatch('\d+\.\d+\.\d+\.\d+', config.listen_address):
+    if config.listen_address and not re.fullmatch(r'\d+\.\d+\.\d+\.\d+', config.listen_address):
         try:
             config.listen_address = getent_hosts(config.listen_address)[0]
         except:

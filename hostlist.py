@@ -28,7 +28,7 @@ import re
 import string
 
 def replace_range(match):
-    '''Takes a match object for the pattern '(\d+)-(\d+)' and returns
+    r'''Takes a match object for the pattern '(\d+)-(\d+)' and returns
     a string of comma-seperated numbers of the range.
 
     If the lower bound of the range is a zero-padded number, the numbers
@@ -85,8 +85,8 @@ def string_to_list(hoststr):
 
     hostlist = []
     for host in hosts:
-        host = re.sub('(\d+)-(\d+)', replace_range, host)
-        m = re.match('(.*)\[(.*)]', host)
+        host = re.sub(r'(\d+)-(\d+)', replace_range, host)
+        m = re.match(r'(.*)\[(.*)]', host)
         if m:
             prefix = m.group(1)
             for number in m.group(2).split(','):
@@ -105,7 +105,7 @@ def list_to_string(hostlist):
     # build a dictionary of hostname bases with dict values that are
     # arrays of the host numbers
     for host in hostlist:
-        m = re.match('^(\D+)(\d+)$', host)
+        m = re.match(r'^(\D+)(\d+)$', host)
         if m:
             if not hostdict.has_key(m.group(1)):
                 hostdict[m.group(1)] = []
