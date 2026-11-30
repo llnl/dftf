@@ -67,6 +67,9 @@ def string_to_list(hoststr):
     ranges contained within brackets: e.g. "tux[0-5,12,20-25]"
     '''
 
+    if not hoststr:
+        return []
+
     bracket = 0
     start = 0
     hosts = []
@@ -81,7 +84,7 @@ def string_to_list(hoststr):
             substring = hoststr[start:i]
             hosts = hosts + [substring]
             start = i + 1
-    hosts = hosts + [hoststr[start:i+1]]
+    hosts = hosts + [hoststr[start:]]
 
     hostlist = []
     for host in hosts:
@@ -107,7 +110,7 @@ def list_to_string(hostlist):
     for host in hostlist:
         m = re.match(r'^(\D+)(\d+)$', host)
         if m:
-            if not hostdict.has_key(m.group(1)):
+            if m.group(1) not in hostdict:
                 hostdict[m.group(1)] = []
             hostdict[m.group(1)].append(int(m.group(2)))
         else:
