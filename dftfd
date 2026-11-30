@@ -434,7 +434,8 @@ def get_sensors_cray_telemetry(event):
         sensor['SensorName'] = sensor_name
         sensor['cluster'] = cluster_name
 
-        logger.log(DEBUG3, f"{sensor['timestamp']} {sensor['Location']:10} {sensor['SensorName']:45} {sensor['Value']:10}")
+        if logger.isEnabledFor(DEBUG3):
+            logger.log(DEBUG3, f"{sensor['timestamp']} {sensor['Location']:10} {sensor['SensorName']:45} {sensor['Value']:10}")
 
         yield (sensor_name, sensor)
 
@@ -525,7 +526,8 @@ def delivery_report(err, msg):
     if err is not None:
         logger.error(f'Delivery failed for record: {err}')
         return
-    logger.log(DEBUG3, f'record successfully produced to {msg.topic()} [{msg.partition()}] at offset {msg.offset()}')
+    if logger.isEnabledFor(DEBUG3):
+        logger.log(DEBUG3, f'record successfully produced to {msg.topic()} [{msg.partition()}] at offset {msg.offset()}')
 
 def process_cray_telemetry(client_ip, event, producer, serializer):
     logger.debug(f'processing CrayTelemetry client_ip {client_ip} event {event["MessageId"]}')
@@ -539,7 +541,8 @@ def process_cray_telemetry(client_ip, event, producer, serializer):
         current_ms = sensor['timestamp']
         delta = current_ms - last_ms
         if not cache.sample_period_ms:
-            logger.log(DEBUG3, f'perma-skipping CrayTelemetry client_ip {client_ip}, sensor {sensor_name}')
+            if logger.isEnabledFor(DEBUG3):
+                logger.log(DEBUG3, f'perma-skipping CrayTelemetry client_ip {client_ip}, sensor {sensor_name}')
             continue
         # The timestamps coming from the HPE Redfish servers exhibit some jitter.
         # New timestamp values may not be spaced at a minimum of 1 second spacing.
@@ -548,7 +551,8 @@ def process_cray_telemetry(client_ip, event, producer, serializer):
         # in the data collection.
         jitter_allowance_ms = 250
         if delta < (cache.sample_period_ms - jitter_allowance_ms):
-            logger.log(DEBUG3, f'skipping CrayTelemetry client_ip {client_ip}, sensor {sensor_name}, last_ms {last_ms}, current_ms {current_ms}, sample_period {cache.sample_period_ms}')
+            if logger.isEnabledFor(DEBUG3):
+                logger.log(DEBUG3, f'skipping CrayTelemetry client_ip {client_ip}, sensor {sensor_name}, last_ms {last_ms}, current_ms {current_ms}, sample_period {cache.sample_period_ms}')
             # The sample period for this sensor has not yet elapsed. Skip this data point.
             continue
         cache.last_kept_ms = current_ms
@@ -556,7 +560,8 @@ def process_cray_telemetry(client_ip, event, producer, serializer):
         topic = "redfish-craytelemetry"
         if not config.kafka:
             continue
-        logger.log(DEBUG3, f'sending CrayTelemetry client_ip {client_ip}, sensor {sensor_name}, last_ms {last_ms}, current_ms {current_ms}, sample_period {cache.sample_period_ms}')
+        if logger.isEnabledFor(DEBUG3):
+            logger.log(DEBUG3, f'sending CrayTelemetry client_ip {client_ip}, sensor {sensor_name}, last_ms {last_ms}, current_ms {current_ms}, sample_period {cache.sample_period_ms}')
         try:
             producer.produce(topic=topic,
                              value=serializer(sensor,
@@ -595,7 +600,8 @@ def process_generic_redfish_event(client_ip, event, producer, serializer):
         event['OriginOfCondition'] = ''
     else:
         event['OriginOfCondition'] = event['OriginOfCondition']['@odata.id']
-    logger.log(DEBUG3, f"{event['timestamp']} {event['Location']} {event['MessageId']} {event['Severity']} {event['Message']} {event['OriginOfCondition']}")
+    if logger.isEnabledFor(DEBUG3):
+        logger.log(DEBUG3, f"{event['timestamp']} {event['Location']} {event['MessageId']} {event['Severity']} {event['Message']} {event['OriginOfCondition']}")
 
     if config.kafka:
         topic = "redfish-crayevents"
