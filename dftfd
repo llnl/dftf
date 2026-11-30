@@ -250,7 +250,7 @@ class SensorCache:
                 self.sample_period_ms = period.period_ms
                 logger.log(DEBUG2, f'SensorCache() sensor "{sensor["SensorName"]}" matched sample_period group {i}, sample_period_ms = {self.sample_period_ms}')
                 return
-            # All of the patterns int the "fields" list must match for the
+            # All of the patterns in the "fields" list must match for the
             # period to be a match.
             matched = True
             for field in period.fields:
@@ -395,7 +395,7 @@ def get_sensors_cray_telemetry(event):
         # "name" is important. We are trying to make it match the order found
         # in the Sensors string of the Redfish endpoint. While we don't work
         # with the endpoints here, keeping the names the same will help humans
-        # tie the CrayTelemetry events to their associated Redfish enpoints.
+        # tie the CrayTelemetry events to their associated Redfish endpoints.
         # The sensor URI looks like:
         #   ${hostname}/redfish/v1/Chassis/${ChassisId}/Sensors/${SensorId}
         # and the SensorId format is:
@@ -507,9 +507,9 @@ def process_cray_telemetry(client_ip, event, producer, serializer):
             logger.log(DEBUG3, f'perma-skipping CrayTelemetry client_ip {client_ip}, sensor {sensor_name}')
             continue
         # The timestamps coming from the HPE Redfish servers exhibit some jitter.
-        # New timestamp values may not be spaced at a minmum of 1 second spacing.
-        # We allow 250ms of timeset offset to still match the data point rather
-        # then having to wait for the next data point which might cause a gap
+        # New timestamp values may not be spaced at a minimum of 1 second spacing.
+        # We allow 250ms of timestamp offset to still match the data point rather
+        # than having to wait for the next data point which might cause a gap
         # in the data collection.
         jitter_allowance_ms = 250
         if delta < (cache.sample_period_ms - jitter_allowance_ms):
@@ -521,7 +521,7 @@ def process_cray_telemetry(client_ip, event, producer, serializer):
         topic = "redfish-craytelemetry"
         if not config.kafka:
             continue
-        logger.log(DEBUG3, f'sending CrayTelemtry client_ip {client_ip}, sensor {sensor_name}, last_ms {last_ms}, current_ms {current_ms}, sample_period {cache.sample_period_ms}')
+        logger.log(DEBUG3, f'sending CrayTelemetry client_ip {client_ip}, sensor {sensor_name}, last_ms {last_ms}, current_ms {current_ms}, sample_period {cache.sample_period_ms}')
         try:
             producer.produce(topic=topic,
                              value=serializer(sensor,
@@ -704,7 +704,7 @@ def worker_process(worker_queue, kafka_conf, schema_registry_conf):
             logger.warning(f'"Events" in the message from {client_ip} is not a list')
             continue
 
-        # process the the message
+        # process the message
         for event in events:
             try:
                 if not isinstance(event, dict):
@@ -774,7 +774,7 @@ def process_config_yaml(from_yaml):
     except:
         pass
     if 'sample_periods' not in from_yaml:
-        logger.error('"sampler_periods" is a required configuration file section.')
+        logger.error('"sample_periods" is a required configuration file section.')
         sys.exit(1)
     for period in from_yaml['sample_periods']:
         for key in period.keys():

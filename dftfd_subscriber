@@ -245,11 +245,11 @@ def remove_subscription(session, sub):
 def create_subscription(session, sub):
     event_service = redfish_utilities.get_event_service(session)
     if "Subscriptions" not in event_service:
-        raise Exception("Service does not contain a subsciption collection")
+        raise Exception("Service does not contain a subscription collection")
     result = session.post(event_service["Subscriptions"]["@odata.id"],
                           body = sub)
 
-# If subs is None or an emptry list, we will only potentially
+# If subs is None or an empty list, we will only potentially
 # remove subscriptions.
 def update_one_server(server, subs=None):
     # Never let an exception escape into the multiprocessing pool, as that

@@ -14,7 +14,7 @@ It will create two subscriptions on each configured Redfish server:
 
 CrayTelemetry alerts are sent at regular intervals (typically 5 seconds)
 decided upon by the Redfish server. The OEM field of the event contains
-a large amount of metric data formated in a nonstandard (OEM decided)
+a large amount of metric data formatted in a nonstandard (OEM decided)
 Cray format. Typically the event message consolidates metric samples
 taken at one second intervals.
 
