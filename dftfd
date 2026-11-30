@@ -13,21 +13,17 @@ import dateutil
 import dateutil.parser
 import functools
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import itertools
 import json
 import logging
 import multiprocessing
-import os
 import platform
-import random
 import re
 import subprocess
 import sys
 import time
 from typing import Optional, Pattern
-import queue
 from confluent_kafka import Producer
-from confluent_kafka.serialization import StringSerializer, SerializationContext, MessageField
+from confluent_kafka.serialization import SerializationContext, MessageField
 from confluent_kafka.schema_registry import SchemaRegistryClient
 from confluent_kafka.schema_registry.avro import AvroSerializer
 from confluent_kafka.schema_registry import record_subject_name_strategy
@@ -312,29 +308,6 @@ def getent_hosts(hostname_or_ip):
 
     return hosts
 
-def find_and_purge_subscriptions(session,
-                                 subscriptions,
-                                 destination,
-                                 contexts):
-    """Returns a list of contexts for subscriptions that are found.
-
-       As it works, any subscriptions that have our destination, but the wrong context,
-       will be removed.
-    """
-    found_contexts = []
-
-    for sub in subscriptions:
-        if sub['Destination'] != destination:
-            continue
-        if 'Context' not in sub or sub['Context'] not in contexts:
-            logger.warning(f'purging subscription {sub}')
-            session.delete(sub['@odata.id'])
-            continue
-        found_contexts.append(sub['Context'])
-
-    logger.debug(f'found existing subscriptions {found_contexts}')
-    return found_contexts
-
 class Handle_HTTP_Connection(BaseHTTPRequestHandler):
     def __init__(self, parent_queue, workers, worker_queues, worker_mapping,
                  *args, **kwargs):
@@ -402,15 +375,12 @@ def removeprefix(string_val, prefix):
 
 def get_sensors_cray_telemetry(event):
     eventname = removeprefix(event['MessageId'], 'CrayTelemetry.')
-    sensor_ignored_count = 0
     for sensor in event['Oem']['Sensors']:
         if 'Location' not in sensor:
             logger.warning('sensor is missing Location')
-            sensor_ignored_count += 1
             continue
         if 'Timestamp' not in sensor:
             logger.warning(f'sensor from {sensor["Location"]} is missing Timestamp')
-            sensor_ignored_count += 1
             continue
         try:
             sensor['timestamp'] = parse_timestamp_simple(sensor['Timestamp'])
@@ -419,7 +389,6 @@ def get_sensors_cray_telemetry(event):
             continue
         if 'Value' not in sensor:
             logger.warning(f'sensor from {sensor["Location"]} is missing Value')
-            sensor_ignored_count += 1
             continue
 
         # The order in which we check the individual fields and append them to
