@@ -658,6 +658,7 @@ def worker_process(worker_queue, kafka_conf, schema_registry_conf):
     producer = None
     metrics_serializer = None
     events_serializer = None
+    slingshot_health_serializer = None
     if config.kafka:
         schema_registry_client = SchemaRegistryClient(schema_registry_conf)
         avro_serializer_conf = {}
