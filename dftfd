@@ -374,71 +374,6 @@ def removeprefix(string_val, prefix):
     else:
         return string_val
 
-def get_sensors_cray_telemetry(event):
-    eventname = removeprefix(event['MessageId'], 'CrayTelemetry.')
-    for sensor in event['Oem']['Sensors']:
-        if 'Location' not in sensor:
-            logger.warning('sensor is missing Location')
-            continue
-        if 'Timestamp' not in sensor:
-            logger.warning(f'sensor from {sensor["Location"]} is missing Timestamp')
-            continue
-        try:
-            sensor['timestamp'] = parse_timestamp_simple(sensor['Timestamp'])
-        except:
-            logger.warning(f'''unable to parse timestamp '{sensor["Timestamp"]}' from {sensor["Location"]}''')
-            continue
-        if 'Value' not in sensor:
-            logger.warning(f'sensor from {sensor["Location"]} is missing Value')
-            continue
-
-        # The order in which we check the individual fields and append them to
-        # "name" is important. We are trying to make it match the order found
-        # in the Sensors string of the Redfish endpoint. While we don't work
-        # with the endpoints here, keeping the names the same will help humans
-        # tie the CrayTelemetry events to their associated Redfish endpoints.
-        # The sensor URI looks like:
-        #   ${hostname}/redfish/v1/Chassis/${ChassisId}/Sensors/${SensorId}
-        # and the SensorId format is:
-        #   [ParentalContext][ParentalIndex][PhysicalContext][Index][DeviceSpecificContext][PhysicalSubContext][ReadingType]
-        # where "ReadingType" is the EventName derived from the MessageId.
-        name = []
-        try:
-            name.append(sensor['ParentalContext'])
-        except KeyError:
-            sensor['ParentalContext'] = ''
-        try:
-            name.append(str(sensor['ParentalIndex']))
-        except KeyError:
-            sensor['ParentalIndex'] = -1
-        try:
-            name.append(sensor['PhysicalContext'])
-        except KeyError:
-            sensor['PhysicalContext'] = ''
-        try:
-            name.append(str(sensor['Index']))
-        except KeyError:
-            sensor['Index'] = -1
-        try:
-            name.append(sensor['DeviceSpecificContext'])
-        except KeyError:
-            sensor['DeviceSpecificContext'] = ''
-        try:
-            name.append(sensor['PhysicalSubContext'])
-        except KeyError:
-            sensor['PhysicalSubContext'] = ''
-        sensor['EventName'] = eventname
-        name.append(sensor['EventName'])
-
-        sensor_name = ''.join(name)
-        sensor['SensorName'] = sensor_name
-        sensor['cluster'] = cluster_name
-
-        if logger.isEnabledFor(DEBUG3):
-            logger.log(DEBUG3, f"{sensor['timestamp']} {sensor['Location']:10} {sensor['SensorName']:45} {sensor['Value']:10}")
-
-        yield (sensor_name, sensor)
-
 # Matches the ISO 8601 timestamps sent by Redfish servers, for example
 # "2024-02-07T00:55:34.860318675Z" or "2024-03-07T23:51:49+00:00".
 ISO8601_RE = re.compile(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)?')
@@ -529,38 +464,97 @@ def delivery_report(err, msg):
     if logger.isEnabledFor(DEBUG3):
         logger.log(DEBUG3, f'record successfully produced to {msg.topic()} [{msg.partition()}] at offset {msg.offset()}')
 
+def cray_telemetry_sensor_name(sensor, eventname):
+    # The order in which the individual fields are concatenated is important.
+    # We are trying to make it match the order found in the Sensors string
+    # of the Redfish endpoint. While we don't work with the endpoints here,
+    # keeping the names the same will help humans tie the CrayTelemetry
+    # events to their associated Redfish endpoints.
+    # The sensor URI looks like:
+    #   ${hostname}/redfish/v1/Chassis/${ChassisId}/Sensors/${SensorId}
+    # and the SensorId format is:
+    #   [ParentalContext][ParentalIndex][PhysicalContext][Index][DeviceSpecificContext][PhysicalSubContext][ReadingType]
+    # where "ReadingType" is the EventName derived from the MessageId.
+    get = sensor.get
+    parental_index = get('ParentalIndex')
+    index = get('Index')
+    return ''.join((get('ParentalContext', ''),
+                    '' if parental_index is None else str(parental_index),
+                    get('PhysicalContext', ''),
+                    '' if index is None else str(index),
+                    get('DeviceSpecificContext', ''),
+                    get('PhysicalSubContext', ''),
+                    eventname))
+
+def fill_cray_telemetry_sensor(sensor, sensor_name, eventname):
+    """Add the fields needed by the metrics schema and sample_periods matching."""
+    sensor.setdefault('ParentalContext', '')
+    sensor.setdefault('ParentalIndex', -1)
+    sensor.setdefault('PhysicalContext', '')
+    sensor.setdefault('Index', -1)
+    sensor.setdefault('DeviceSpecificContext', '')
+    sensor.setdefault('PhysicalSubContext', '')
+    sensor['EventName'] = eventname
+    sensor['SensorName'] = sensor_name
+    sensor['cluster'] = cluster_name
+
 def process_cray_telemetry(client_ip, event, producer, serializer):
     logger.debug(f'processing CrayTelemetry client_ip {client_ip} event {event["MessageId"]}')
+    debug3_enabled = logger.isEnabledFor(DEBUG3)
+    eventname = removeprefix(event['MessageId'], 'CrayTelemetry.')
+    client_cache = process_cray_telemetry.sensor_cache[client_ip]
+    topic = "redfish-craytelemetry"
+    # The timestamps coming from the HPE Redfish servers exhibit some jitter.
+    # New timestamp values may not be spaced at a minimum of 1 second spacing.
+    # We allow 250ms of timestamp offset to still match the data point rather
+    # than having to wait for the next data point which might cause a gap
+    # in the data collection.
+    jitter_allowance_ms = 250
+
     # Look through all sensors, only keep the ones for which the sampling period
-    # has elapsed.
-    for sensor_name, sensor in get_sensors_cray_telemetry(event):
-        if (sensor_name not in process_cray_telemetry.sensor_cache[client_ip]):
-            process_cray_telemetry.sensor_cache[client_ip][sensor_name] = SensorCache(sensor)
-        cache = process_cray_telemetry.sensor_cache[client_ip][sensor_name]
-        last_ms = cache.last_kept_ms
-        current_ms = sensor['timestamp']
-        delta = current_ms - last_ms
+    # has elapsed. The vast majority of sensors are discarded, so do the
+    # cheapest checks first and only fully process the sensors that we keep.
+    for sensor in event['Oem']['Sensors']:
+        if 'Location' not in sensor:
+            logger.warning('sensor is missing Location')
+            continue
+        sensor_name = cray_telemetry_sensor_name(sensor, eventname)
+        cache = client_cache.get(sensor_name)
+        if cache is None:
+            # SensorCache matches against the filled-in fields
+            fill_cray_telemetry_sensor(sensor, sensor_name, eventname)
+            cache = client_cache[sensor_name] = SensorCache(sensor)
         if not cache.sample_period_ms:
-            if logger.isEnabledFor(DEBUG3):
+            if debug3_enabled:
                 logger.log(DEBUG3, f'perma-skipping CrayTelemetry client_ip {client_ip}, sensor {sensor_name}')
             continue
-        # The timestamps coming from the HPE Redfish servers exhibit some jitter.
-        # New timestamp values may not be spaced at a minimum of 1 second spacing.
-        # We allow 250ms of timestamp offset to still match the data point rather
-        # than having to wait for the next data point which might cause a gap
-        # in the data collection.
-        jitter_allowance_ms = 250
-        if delta < (cache.sample_period_ms - jitter_allowance_ms):
-            if logger.isEnabledFor(DEBUG3):
+        if 'Timestamp' not in sensor:
+            logger.warning(f'sensor from {sensor["Location"]} is missing Timestamp')
+            continue
+        try:
+            current_ms = parse_timestamp_simple(sensor['Timestamp'])
+        except Exception:
+            logger.warning(f'''unable to parse timestamp '{sensor["Timestamp"]}' from {sensor["Location"]}''')
+            continue
+        last_ms = cache.last_kept_ms
+        if (current_ms - last_ms) < (cache.sample_period_ms - jitter_allowance_ms):
+            if debug3_enabled:
                 logger.log(DEBUG3, f'skipping CrayTelemetry client_ip {client_ip}, sensor {sensor_name}, last_ms {last_ms}, current_ms {current_ms}, sample_period {cache.sample_period_ms}')
             # The sample period for this sensor has not yet elapsed. Skip this data point.
             continue
+        if 'Value' not in sensor:
+            logger.warning(f'sensor from {sensor["Location"]} is missing Value')
+            continue
         cache.last_kept_ms = current_ms
 
-        topic = "redfish-craytelemetry"
+        sensor['timestamp'] = current_ms
+        fill_cray_telemetry_sensor(sensor, sensor_name, eventname)
+        if debug3_enabled:
+            logger.log(DEBUG3, f"{sensor['timestamp']} {sensor['Location']:10} {sensor['SensorName']:45} {sensor['Value']:10}")
+
         if not config.kafka:
             continue
-        if logger.isEnabledFor(DEBUG3):
+        if debug3_enabled:
             logger.log(DEBUG3, f'sending CrayTelemetry client_ip {client_ip}, sensor {sensor_name}, last_ms {last_ms}, current_ms {current_ms}, sample_period {cache.sample_period_ms}')
         try:
             producer.produce(topic=topic,
@@ -571,6 +565,7 @@ def process_cray_telemetry(client_ip, event, producer, serializer):
             pass
         except Exception as inst:
             logger.error(f"produce() failed on kafka topic \"{topic}\", discarding record: {inst}")
+
 # The first key is client_ip, the second key is the sensor_name.
 # The values are a SensorCache dataclass.
 process_cray_telemetry.sensor_cache = defaultdict(lambda: defaultdict())
